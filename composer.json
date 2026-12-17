@@ -4,5 +4,10 @@
         "slim/psr7": "^1.8",
         "aws/aws-sdk-php": "^3.415",
         "vlucas/phpdotenv": "^5.8"
+    },
+    "autoload": {
+        "psr-4": {
+            "MotionLab\\": "src/"
+        }
     }
 }

@@ -22,6 +22,7 @@ RUN composer install --no-dev --optimize-autoloader --no-interaction --no-progre
 
 # Copy application source
 COPY public ./public
+COPY src ./src
 
 # Render injects $PORT (defaults to 10000)
 EXPOSE 10000
