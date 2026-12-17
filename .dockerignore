@@ -1,0 +1,6 @@
+.git
+.gitignore
+.env*
+vendor/
+run-api.ps1
+*.csv
