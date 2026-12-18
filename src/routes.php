@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 use Aws\DynamoDb\DynamoDbClient;
 use MotionLab\Controllers\HealthController;
+use MotionLab\Controllers\ProgressController;
+use MotionLab\Repositories\ProgressRepository;
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
 use Slim\App;
@@ -10,6 +12,8 @@ use Slim\Exception\HttpNotFoundException;
 
 return function (App $app, DynamoDbClient $dynamoDb): void {
     $healthController = new HealthController($dynamoDb);
+    $table = $_ENV['DYNAMODB_TABLE'] ?? $_SERVER['DYNAMODB_TABLE'] ?? 'MotionLabProgress';
+    $progress = new ProgressController(new ProgressRepository($dynamoDb, (string) $table));
 
     $app->options('/{routes:.+}', function (Request $request, Response $response): Response {
         return $response;
@@ -18,6 +22,15 @@ return function (App $app, DynamoDbClient $dynamoDb): void {
     $app->get('/', [$healthController, 'health']);
     $app->get('/api/health', [$healthController, 'health']);
     $app->get('/api/health/db', [$healthController, 'healthDb']);
+
+    $app->post('/api/players', [$progress, 'createPlayer']);
+    $app->get('/api/players/{playerId}/progress', [$progress, 'getProgress']);
+    $app->put('/api/players/{playerId}/progress/stages/{stageId}', [$progress, 'completeStage']);
+    $app->delete('/api/players/{playerId}/progress', [$progress, 'resetProgress']);
+    $app->get('/api/players/{playerId}/quests', [$progress, 'getQuests']);
+    $app->put('/api/players/{playerId}/quests/{questId}', [$progress, 'completeQuest']);
+    $app->post('/api/players/{playerId}/quiz-attempts', [$progress, 'addQuizAttempt']);
+    $app->get('/api/stats', [$progress, 'stats']);
 
     $app->map(['GET', 'POST', 'PUT', 'DELETE', 'PATCH'], '/{routes:.+}', function (Request $request, Response $response): Response {
         throw new HttpNotFoundException($request);
