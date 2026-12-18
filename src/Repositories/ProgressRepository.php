@@ -7,7 +7,11 @@ use Aws\DynamoDb\DynamoDbClient;
 use Aws\DynamoDb\Marshaler;
 
 /**
- * Single-table design: PK = playerId, SK = "PROFILE" | "STAGE#n" | "QUEST#id" | "QUIZ#stage#ts"
+ * Single-table design: PK = playerId,
+ * SK = "PROFILE" | "TOPIC#n" | "LEVEL#n-i" | "QUEST#id" | "QUIZ#stage#ts"
+ *
+ * "TOPIC#" ใช้เลขหัวข้อตามหลักสูตร (1-6) ส่วน "STAGE#" เป็นของรุ่นเก่าที่เลขหัวข้อไม่ตรงกัน
+ * จึงไม่อ่านอีก (ลบทิ้งเมื่อรีเซ็ตเท่านั้น)
  */
 final class ProgressRepository
 {
@@ -35,7 +39,7 @@ final class ProgressRepository
     {
         $stages = array_map(
             static fn(array $i): int => (int) $i['stageId'],
-            $this->queryPrefix($playerId, 'STAGE#')
+            $this->queryPrefix($playerId, 'TOPIC#')
         );
         sort($stages);
         return $stages;
@@ -46,8 +50,33 @@ final class ProgressRepository
         $this->touchPlayer($playerId);
         $this->put([
             'playerId' => $playerId,
-            'sk' => "STAGE#{$stageId}",
+            'sk' => "TOPIC#{$stageId}",
             'stageId' => $stageId,
+            'completedAt' => gmdate('c'),
+        ], onlyIfMissing: true);
+    }
+
+    /** @return string[] รูปแบบ "หัวข้อ-ด่านย่อย" เช่น "3-2" */
+    public function getCompletedLevels(string $playerId): array
+    {
+        $keys = array_map(
+            static fn(array $i): string => (string) $i['levelKey'],
+            $this->queryPrefix($playerId, 'LEVEL#')
+        );
+        sort($keys);
+        return $keys;
+    }
+
+    public function markLevelCompleted(string $playerId, int $stageId, int $levelIndex): void
+    {
+        $this->touchPlayer($playerId);
+        $key = "{$stageId}-{$levelIndex}";
+        $this->put([
+            'playerId' => $playerId,
+            'sk' => "LEVEL#{$key}",
+            'levelKey' => $key,
+            'stageId' => $stageId,
+            'levelIndex' => $levelIndex,
             'completedAt' => gmdate('c'),
         ], onlyIfMissing: true);
     }
@@ -72,7 +101,7 @@ final class ProgressRepository
         ], onlyIfMissing: true);
     }
 
-    public function addQuizAttempt(string $playerId, int $stageId, string $choice, bool $correct): void
+    public function addQuizAttempt(string $playerId, int $stageId, ?int $levelIndex, string $choice, bool $correct): void
     {
         $this->touchPlayer($playerId);
         $now = gmdate('c');
@@ -80,17 +109,20 @@ final class ProgressRepository
             'playerId' => $playerId,
             'sk' => "QUIZ#{$stageId}#{$now}#" . bin2hex(random_bytes(2)),
             'stageId' => $stageId,
+            'levelIndex' => $levelIndex,
             'choice' => $choice,
             'correct' => $correct,
             'createdAt' => $now,
         ]);
     }
 
-    /** Deletes stages + quests (quiz attempts are kept as history). */
+    /** Deletes topics + levels + quests (quiz attempts are kept as history). */
     public function reset(string $playerId): void
     {
         $items = array_merge(
             $this->queryPrefix($playerId, 'STAGE#'),
+            $this->queryPrefix($playerId, 'TOPIC#'),
+            $this->queryPrefix($playerId, 'LEVEL#'),
             $this->queryPrefix($playerId, 'QUEST#')
         );
         foreach (array_chunk($items, 25) as $chunk) {
@@ -111,12 +143,12 @@ final class ProgressRepository
     public function stats(): array
     {
         $players = 0;
-        $stages = [1 => 0, 2 => 0, 3 => 0];
+        $stages = [1 => 0, 2 => 0, 3 => 0, 4 => 0, 5 => 0, 6 => 0];
         $params = [
             'TableName' => $this->table,
             'ProjectionExpression' => 'sk, stageId',
             'FilterExpression' => 'sk = :p OR begins_with(sk, :s)',
-            'ExpressionAttributeValues' => $this->marshaler->marshalItem([':p' => 'PROFILE', ':s' => 'STAGE#']),
+            'ExpressionAttributeValues' => $this->marshaler->marshalItem([':p' => 'PROFILE', ':s' => 'TOPIC#']),
         ];
         do {
             $res = $this->db->scan($params);

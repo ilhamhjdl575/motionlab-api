@@ -9,12 +9,12 @@ use Psr\Http\Message\ServerRequestInterface as Request;
 
 final class ProgressController
 {
-    private const STAGES = [1, 2, 3];
-    private const QUEST_IDS = [
-        'nf-balance', 'nf-acc2', 'nf-mass',
-        'map-m1', 'map-m2', 'map-m3',
-        'sp-speed10', 'sp-coast', 'sp-mass',
-    ];
+    /** หัวข้อ 1-6 เรียงตามหลักสูตร ว 2.2 (แรงลัพธ์, เสียดทาน, ความดัน/แรงพยุง, โมเมนต์, การเคลื่อนที่, งาน) */
+    private const STAGES = [1, 2, 3, 4, 5, 6];
+    /** ด่านย่อยต่อหัวข้อ (นับจาก 0) */
+    private const LEVELS_PER_STAGE = 5;
+    /** รหัสภารกิจ เช่น nf-balance, fr-static, bu-p20 (ภารกิจเพิ่มบ่อย จึงตรวจรูปแบบแทนรายการตายตัว) */
+    private const QUEST_ID_RE = '/^[a-z]{2,4}-[a-z0-9]+(-[a-z0-9]+)*$/';
     private const UUID_RE = '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i';
 
     public function __construct(private readonly ProgressRepository $repo)
@@ -59,6 +59,26 @@ final class ProgressController
         return $this->json($response, ['completedStages' => [], 'doneQuestIds' => []]);
     }
 
+    public function getLevels(Request $request, Response $response, array $args): Response
+    {
+        if (!$this->validPlayer($args['playerId'])) {
+            return $this->error($response, 'Invalid playerId', 400);
+        }
+        return $this->json($response, ['completedLevels' => $this->repo->getCompletedLevels($args['playerId'])]);
+    }
+
+    public function completeLevel(Request $request, Response $response, array $args): Response
+    {
+        $stage = (int) $args['stageId'];
+        $level = (int) $args['levelIndex'];
+        if (!$this->validPlayer($args['playerId']) || !in_array($stage, self::STAGES, true)
+            || $level < 0 || $level >= self::LEVELS_PER_STAGE) {
+            return $this->error($response, 'Invalid playerId, stageId or levelIndex', 400);
+        }
+        $this->repo->markLevelCompleted($args['playerId'], $stage, $level);
+        return $this->json($response, ['completedLevels' => $this->repo->getCompletedLevels($args['playerId'])]);
+    }
+
     public function getQuests(Request $request, Response $response, array $args): Response
     {
         if (!$this->validPlayer($args['playerId'])) {
@@ -69,7 +89,8 @@ final class ProgressController
 
     public function completeQuest(Request $request, Response $response, array $args): Response
     {
-        if (!$this->validPlayer($args['playerId']) || !in_array($args['questId'], self::QUEST_IDS, true)) {
+        if (!$this->validPlayer($args['playerId']) || preg_match(self::QUEST_ID_RE, $args['questId']) !== 1
+            || strlen($args['questId']) > 40) {
             return $this->error($response, 'Invalid playerId or questId', 400);
         }
         $this->repo->completeQuest($args['playerId'], $args['questId']);
@@ -81,11 +102,15 @@ final class ProgressController
         $body = (array) ($request->getParsedBody() ?? $this->decode($request));
         $stage = (int) ($body['stage'] ?? 0);
         $choice = (string) ($body['choice'] ?? '');
+        $level = isset($body['level']) ? (int) $body['level'] : null;
+        if ($level !== null && ($level < 0 || $level >= self::LEVELS_PER_STAGE)) {
+            return $this->error($response, 'Invalid level', 400);
+        }
         if (!$this->validPlayer($args['playerId']) || !in_array($stage, self::STAGES, true)
             || !in_array($choice, ['A', 'B', 'C'], true)) {
             return $this->error($response, 'Invalid playerId, stage or choice', 400);
         }
-        $this->repo->addQuizAttempt($args['playerId'], $stage, $choice, (bool) ($body['correct'] ?? false));
+        $this->repo->addQuizAttempt($args['playerId'], $stage, $level, $choice, (bool) ($body['correct'] ?? false));
         return $this->json($response, ['ok' => true], 201);
     }
 

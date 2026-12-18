@@ -26,6 +26,8 @@ return function (App $app, DynamoDbClient $dynamoDb): void {
     $app->post('/api/players', [$progress, 'createPlayer']);
     $app->get('/api/players/{playerId}/progress', [$progress, 'getProgress']);
     $app->put('/api/players/{playerId}/progress/stages/{stageId}', [$progress, 'completeStage']);
+    $app->get('/api/players/{playerId}/levels', [$progress, 'getLevels']);
+    $app->put('/api/players/{playerId}/levels/{stageId}/{levelIndex}', [$progress, 'completeLevel']);
     $app->delete('/api/players/{playerId}/progress', [$progress, 'resetProgress']);
     $app->get('/api/players/{playerId}/quests', [$progress, 'getQuests']);
     $app->put('/api/players/{playerId}/quests/{questId}', [$progress, 'completeQuest']);
