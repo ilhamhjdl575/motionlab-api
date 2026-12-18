@@ -166,6 +166,50 @@ final class ProgressRepository
         return ['players' => $players, 'stageCompletions' => $stages];
     }
 
+    public function createTransferCode(string $playerId, string $code, int $ttlSeconds = 86400): ?int
+    {
+        $this->touchPlayer($playerId);
+        $expiresAt = time() + $ttlSeconds;
+        try {
+            $this->db->putItem([
+                'TableName' => $this->table,
+                'Item' => $this->marshaler->marshalItem([
+                    'playerId' => "CODE#{$code}",
+                    'sk' => 'TRANSFER',
+                    'targetPlayerId' => $playerId,
+                    'expiresAt' => $expiresAt,
+                    'createdAt' => gmdate('c'),
+                ]),
+                'ConditionExpression' => 'attribute_not_exists(playerId)',
+            ]);
+            return $expiresAt;
+        } catch (\Aws\DynamoDb\Exception\DynamoDbException $e) {
+            if ($e->getAwsErrorCode() === 'ConditionalCheckFailedException') {
+                return null;
+            }
+            throw $e;
+        }
+    }
+
+    public function resolveTransferCode(string $code): ?string
+    {
+        $res = $this->db->getItem([
+            'TableName' => $this->table,
+            'Key' => $this->marshaler->marshalItem([
+                'playerId' => "CODE#{$code}",
+                'sk' => 'TRANSFER',
+            ]),
+        ]);
+        if (!isset($res['Item'])) {
+            return null;
+        }
+        $item = $this->marshaler->unmarshalItem($res['Item']);
+        if (time() > (int) ($item['expiresAt'] ?? 0)) {
+            return null;
+        }
+        return isset($item['targetPlayerId']) ? (string) $item['targetPlayerId'] : null;
+    }
+
     /** Ensure the PROFILE row exists so stats count players who never called POST /players. */
     private function touchPlayer(string $playerId): void
     {

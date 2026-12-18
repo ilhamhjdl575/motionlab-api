@@ -32,6 +32,8 @@ return function (App $app, DynamoDbClient $dynamoDb): void {
     $app->get('/api/players/{playerId}/quests', [$progress, 'getQuests']);
     $app->put('/api/players/{playerId}/quests/{questId}', [$progress, 'completeQuest']);
     $app->post('/api/players/{playerId}/quiz-attempts', [$progress, 'addQuizAttempt']);
+    $app->post('/api/players/{playerId}/transfer-code', [$progress, 'createTransferCode']);
+    $app->get('/api/transfer-codes/{code}', [$progress, 'resolveTransferCode']);
     $app->get('/api/stats', [$progress, 'stats']);
 
     $app->map(['GET', 'POST', 'PUT', 'DELETE', 'PATCH'], '/{routes:.+}', function (Request $request, Response $response): Response {

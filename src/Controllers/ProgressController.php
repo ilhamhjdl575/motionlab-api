@@ -16,6 +16,8 @@ final class ProgressController
     /** รหัสภารกิจ เช่น nf-balance, fr-static, bu-p20 (ภารกิจเพิ่มบ่อย จึงตรวจรูปแบบแทนรายการตายตัว) */
     private const QUEST_ID_RE = '/^[a-z]{2,4}-[a-z0-9]+(-[a-z0-9]+)*$/';
     private const UUID_RE = '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i';
+    private const TRANSFER_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+    private const TRANSFER_CODE_RE = '/^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{8}$/';
 
     public function __construct(private readonly ProgressRepository $repo)
     {
@@ -117,6 +119,43 @@ final class ProgressController
     public function stats(Request $request, Response $response): Response
     {
         return $this->json($response, $this->repo->stats());
+    }
+
+    public function createTransferCode(Request $request, Response $response, array $args): Response
+    {
+        if (!$this->validPlayer($args['playerId'])) {
+            return $this->error($response, 'Invalid playerId', 400);
+        }
+        $alphabet = self::TRANSFER_ALPHABET;
+        $maxIdx = strlen($alphabet) - 1;
+        for ($attempt = 0; $attempt < 5; $attempt++) {
+            $code = '';
+            for ($i = 0; $i < 8; $i++) {
+                $code .= $alphabet[random_int(0, $maxIdx)];
+            }
+            $expiresAt = $this->repo->createTransferCode($args['playerId'], $code, 86400);
+            if ($expiresAt !== null) {
+                return $this->json($response, [
+                    'code' => $code,
+                    'expiresAt' => gmdate('c', $expiresAt),
+                ], 201);
+            }
+        }
+        return $this->error($response, 'Could not generate transfer code', 500);
+    }
+
+    public function resolveTransferCode(Request $request, Response $response, array $args): Response
+    {
+        $raw = (string) ($args['code'] ?? '');
+        $code = strtoupper((string) preg_replace('/[\s-]+/', '', $raw));
+        if (preg_match(self::TRANSFER_CODE_RE, $code) !== 1) {
+            return $this->error($response, 'Invalid transfer code format', 400);
+        }
+        $playerId = $this->repo->resolveTransferCode($code);
+        if ($playerId === null) {
+            return $this->error($response, 'Transfer code not found or expired', 404);
+        }
+        return $this->json($response, ['playerId' => $playerId]);
     }
 
     private function validPlayer(string $id): bool
