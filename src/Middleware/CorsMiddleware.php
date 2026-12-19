@@ -13,6 +13,10 @@ final class CorsMiddleware implements MiddlewareInterface
     public function process(Request $request, RequestHandler $handler): Response
     {
         $response = $handler->handle($request);
+        $size = $response->getBody()->getSize();
+        if ($size !== null && !$response->hasHeader('Content-Length')) {
+            $response = $response->withHeader('Content-Length', (string) $size);
+        }
 
         return $response
             ->withHeader('Access-Control-Allow-Origin', '*')
