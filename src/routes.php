@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 use Aws\DynamoDb\DynamoDbClient;
+use MotionLab\Auth\FirebaseTokenVerifier;
 use MotionLab\Controllers\HealthController;
 use MotionLab\Controllers\ProgressController;
 use MotionLab\Repositories\ProgressRepository;
@@ -13,10 +14,14 @@ use Slim\Exception\HttpNotFoundException;
 return function (App $app, DynamoDbClient $dynamoDb): void {
     $healthController = new HealthController($dynamoDb);
     $table = $_ENV['DYNAMODB_TABLE'] ?? $_SERVER['DYNAMODB_TABLE'] ?? 'MotionLabProgress';
-    $progress = new ProgressController(new ProgressRepository($dynamoDb, (string) $table));
+    $firebaseProjectId = (string) ($_ENV['FIREBASE_PROJECT_ID'] ?? $_SERVER['FIREBASE_PROJECT_ID'] ?? 'motionlab-game');
+    $progress = new ProgressController(
+        new ProgressRepository($dynamoDb, (string) $table),
+        new FirebaseTokenVerifier($firebaseProjectId)
+    );
 
     $app->options('/{routes:.+}', function (Request $request, Response $response): Response {
-        return $response;
+        return $response->withStatus(204);
     });
 
     $app->get('/', [$healthController, 'health']);
@@ -24,6 +29,9 @@ return function (App $app, DynamoDbClient $dynamoDb): void {
     $app->get('/api/health/db', [$healthController, 'healthDb']);
 
     $app->post('/api/players', [$progress, 'createPlayer']);
+    $app->post('/api/auth/google', [$progress, 'authGoogle']);
+    $app->get('/api/players/{playerId}/profile', [$progress, 'getProfile']);
+    $app->put('/api/players/{playerId}/profile', [$progress, 'updateProfile']);
     $app->get('/api/players/{playerId}/progress', [$progress, 'getProgress']);
     $app->put('/api/players/{playerId}/progress/stages/{stageId}', [$progress, 'completeStage']);
     $app->get('/api/players/{playerId}/levels', [$progress, 'getLevels']);

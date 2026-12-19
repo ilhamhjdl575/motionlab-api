@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace MotionLab\Controllers;
 
+use MotionLab\Auth\FirebaseTokenVerifier;
 use MotionLab\Repositories\ProgressRepository;
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
@@ -19,8 +20,10 @@ final class ProgressController
     private const TRANSFER_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
     private const TRANSFER_CODE_RE = '/^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{8}$/';
 
-    public function __construct(private readonly ProgressRepository $repo)
-    {
+    public function __construct(
+        private readonly ProgressRepository $repo,
+        private readonly ?FirebaseTokenVerifier $verifier = null,
+    ) {
     }
 
     public function createPlayer(Request $request, Response $response): Response
@@ -156,6 +159,63 @@ final class ProgressController
             return $this->error($response, 'Transfer code not found or expired', 404);
         }
         return $this->json($response, ['playerId' => $playerId]);
+    }
+
+    public function getProfile(Request $request, Response $response, array $args): Response
+    {
+        if (!$this->validPlayer($args['playerId'])) {
+            return $this->error($response, 'Invalid playerId', 400);
+        }
+        $profile = $this->repo->getProfile($args['playerId']);
+        return $this->json($response, [
+            'playerId' => $args['playerId'],
+            'fullName' => $profile['fullName'] ?? null,
+            'authType' => $profile['authType'] ?? 'guest',
+            'email' => $profile['email'] ?? null,
+        ]);
+    }
+
+    public function updateProfile(Request $request, Response $response, array $args): Response
+    {
+        if (!$this->validPlayer($args['playerId'])) {
+            return $this->error($response, 'Invalid playerId', 400);
+        }
+        $body = (array) ($request->getParsedBody() ?? $this->decode($request));
+        $fullName = mb_substr(trim((string) ($body['fullName'] ?? '')), 0, 100);
+        if ($fullName === '') {
+            return $this->error($response, 'fullName is required', 400);
+        }
+        $authType = isset($body['authType']) && in_array($body['authType'], ['guest', 'google'], true)
+            ? (string) $body['authType']
+            : null;
+        $this->repo->updateProfile($args['playerId'], $fullName, $authType);
+        return $this->json($response, [
+            'playerId' => $args['playerId'],
+            'fullName' => $fullName,
+        ]);
+    }
+
+    public function authGoogle(Request $request, Response $response): Response
+    {
+        $body = (array) ($request->getParsedBody() ?? $this->decode($request));
+        $idToken = trim((string) ($body['idToken'] ?? ''));
+        if ($idToken === '' || $this->verifier === null) {
+            return $this->error($response, 'Missing idToken or verifier not configured', 400);
+        }
+        $claims = $this->verifier->verify($idToken);
+        if ($claims === null) {
+            return $this->error($response, 'Invalid or expired Google ID token', 401);
+        }
+        $result = $this->repo->findOrCreateGooglePlayer(
+            $claims['uid'],
+            $claims['email'],
+            fn(): string => $this->uuid()
+        );
+        $pid = $result['playerId'];
+        $result['completedStages'] = $result['isNew'] ? [] : $this->repo->getCompletedStages($pid);
+        $result['completedLevels'] = $result['isNew'] ? [] : $this->repo->getCompletedLevels($pid);
+        $result['doneQuestIds'] = $result['isNew'] ? [] : $this->repo->getDoneQuestIds($pid);
+        return $this->json($response, $result);
     }
 
     private function validPlayer(string $id): bool

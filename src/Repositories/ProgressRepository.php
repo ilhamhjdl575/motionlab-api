@@ -34,6 +34,105 @@ final class ProgressRepository
         ], onlyIfMissing: true);
     }
 
+    /** @return array{fullName:?string, authType:string, email:?string}|null */
+    public function getProfile(string $playerId): ?array
+    {
+        $res = $this->db->getItem([
+            'TableName' => $this->table,
+            'Key' => $this->marshaler->marshalItem([
+                'playerId' => $playerId,
+                'sk' => 'PROFILE',
+            ]),
+        ]);
+        if (!isset($res['Item'])) {
+            return null;
+        }
+        $item = $this->marshaler->unmarshalItem($res['Item']);
+        $fullName = $item['fullName'] ?? $item['nickname'] ?? null;
+        return [
+            'fullName' => is_string($fullName) && trim($fullName) !== '' ? $fullName : null,
+            'authType' => isset($item['authType']) && is_string($item['authType']) ? $item['authType'] : 'guest',
+            'email' => isset($item['email']) && is_string($item['email']) ? $item['email'] : null,
+        ];
+    }
+
+    public function updateProfile(string $playerId, string $fullName, ?string $authType = null): void
+    {
+        $existing = $this->db->getItem([
+            'TableName' => $this->table,
+            'Key' => $this->marshaler->marshalItem([
+                'playerId' => $playerId,
+                'sk' => 'PROFILE',
+            ]),
+        ]);
+        $item = isset($existing['Item']) ? $this->marshaler->unmarshalItem($existing['Item']) : [
+            'playerId' => $playerId,
+            'sk' => 'PROFILE',
+            'createdAt' => gmdate('c'),
+        ];
+        $item['fullName'] = $fullName;
+        $item['nickname'] = $fullName;
+        if ($authType !== null) {
+            $item['authType'] = $authType;
+        } elseif (!isset($item['authType'])) {
+            $item['authType'] = 'guest';
+        }
+        $item['updatedAt'] = gmdate('c');
+        $this->put($item);
+    }
+
+    /**
+     * @param callable():string $uuidGen
+     * @return array{playerId:string, isNew:bool, fullName:?string, authType:string, email:?string}
+     */
+    public function findOrCreateGooglePlayer(string $googleUid, ?string $email, callable $uuidGen): array
+    {
+        $res = $this->db->getItem([
+            'TableName' => $this->table,
+            'Key' => $this->marshaler->marshalItem([
+                'playerId' => "GOOGLE#{$googleUid}",
+                'sk' => 'ACCOUNT',
+            ]),
+        ]);
+        if (isset($res['Item'])) {
+            $link = $this->marshaler->unmarshalItem($res['Item']);
+            $targetId = (string) $link['targetPlayerId'];
+            $profile = $this->getProfile($targetId);
+            return [
+                'playerId' => $targetId,
+                'isNew' => false,
+                'fullName' => $profile['fullName'] ?? null,
+                'authType' => 'google',
+                'email' => $profile['email'] ?? $email,
+            ];
+        }
+
+        $newId = $uuidGen();
+        $this->put([
+            'playerId' => "GOOGLE#{$googleUid}",
+            'sk' => 'ACCOUNT',
+            'targetPlayerId' => $newId,
+            'createdAt' => gmdate('c'),
+        ], onlyIfMissing: true);
+
+        $this->put([
+            'playerId' => $newId,
+            'sk' => 'PROFILE',
+            'authType' => 'google',
+            'googleUid' => $googleUid,
+            'email' => $email,
+            'createdAt' => gmdate('c'),
+        ], onlyIfMissing: true);
+
+        return [
+            'playerId' => $newId,
+            'isNew' => true,
+            'fullName' => null,
+            'authType' => 'google',
+            'email' => $email,
+        ];
+    }
+
     /** @return int[] */
     public function getCompletedStages(string $playerId): array
     {
