@@ -215,6 +215,23 @@ final class ProgressRepository
         ]);
     }
 
+    public function addQuizResult(string $playerId, int $stageId, ?int $levelIndex, int $score, int $total, bool $passed, int $attempt): void
+    {
+        $this->touchPlayer($playerId);
+        $now = gmdate('c');
+        $this->put([
+            'playerId' => $playerId,
+            'sk' => "QUIZ#{$stageId}#{$now}#" . bin2hex(random_bytes(2)),
+            'stageId' => $stageId,
+            'levelIndex' => $levelIndex,
+            'score' => $score,
+            'total' => $total,
+            'passed' => $passed,
+            'attempt' => $attempt,
+            'createdAt' => $now,
+        ]);
+    }
+
     /** Deletes topics + levels + quests (quiz attempts are kept as history). */
     public function reset(string $playerId): void
     {

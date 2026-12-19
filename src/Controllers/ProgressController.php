@@ -106,14 +106,28 @@ final class ProgressController
     {
         $body = (array) ($request->getParsedBody() ?? $this->decode($request));
         $stage = (int) ($body['stage'] ?? 0);
-        $choice = (string) ($body['choice'] ?? '');
         $level = isset($body['level']) ? (int) $body['level'] : null;
         if ($level !== null && ($level < 0 || $level >= self::LEVELS_PER_STAGE)) {
             return $this->error($response, 'Invalid level', 400);
         }
-        if (!$this->validPlayer($args['playerId']) || !in_array($stage, self::STAGES, true)
-            || !in_array($choice, ['A', 'B', 'C'], true)) {
-            return $this->error($response, 'Invalid playerId, stage or choice', 400);
+        if (!$this->validPlayer($args['playerId']) || !in_array($stage, self::STAGES, true)) {
+            return $this->error($response, 'Invalid playerId or stage', 400);
+        }
+        if (isset($body['score'])) {
+            // New format: one record per finished quiz (5-8 questions)
+            $score = (int) $body['score'];
+            $total = (int) ($body['total'] ?? 0);
+            if ($total < 1 || $total > 8 || $score < 0 || $score > $total) {
+                return $this->error($response, 'Invalid score or total', 400);
+            }
+            $attempt = max(1, min(1000, (int) ($body['attempt'] ?? 1)));
+            $this->repo->addQuizResult($args['playerId'], $stage, $level, $score, $total, (bool) ($body['passed'] ?? false), $attempt);
+            return $this->json($response, ['ok' => true], 201);
+        }
+        // Legacy format: single multiple-choice answer A/B/C
+        $choice = (string) ($body['choice'] ?? '');
+        if (!in_array($choice, ['A', 'B', 'C'], true)) {
+            return $this->error($response, 'Invalid choice', 400);
         }
         $this->repo->addQuizAttempt($args['playerId'], $stage, $level, $choice, (bool) ($body['correct'] ?? false));
         return $this->json($response, ['ok' => true], 201);
