@@ -5,6 +5,7 @@ use Aws\DynamoDb\DynamoDbClient;
 use MotionLab\Auth\FirebaseTokenVerifier;
 use MotionLab\Controllers\HealthController;
 use MotionLab\Controllers\ProgressController;
+use MotionLab\Controllers\TeacherController;
 use MotionLab\Repositories\ProgressRepository;
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
@@ -20,6 +21,8 @@ return function (App $app, DynamoDbClient $dynamoDb): void {
         new FirebaseTokenVerifier($firebaseProjectId)
     );
 
+    $teacher = new TeacherController((string) ($_ENV['TEACHER_PIN'] ?? $_SERVER['TEACHER_PIN'] ?? getenv('TEACHER_PIN') ?: ''));
+
     $app->options('/{routes:.+}', function (Request $request, Response $response): Response {
         return $response->withStatus(204);
     });
@@ -28,6 +31,7 @@ return function (App $app, DynamoDbClient $dynamoDb): void {
     $app->get('/api/health', [$healthController, 'health']);
     $app->get('/api/health/db', [$healthController, 'healthDb']);
 
+    $app->post('/api/teacher/verify', [$teacher, 'verify']);
     $app->post('/api/players', [$progress, 'createPlayer']);
     $app->post('/api/auth/google', [$progress, 'authGoogle']);
     $app->get('/api/players/{playerId}/profile', [$progress, 'getProfile']);
