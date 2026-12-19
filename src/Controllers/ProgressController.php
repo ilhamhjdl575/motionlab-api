@@ -42,6 +42,7 @@ final class ProgressController
         }
         return $this->json($response, [
             'completedStages' => $this->repo->getCompletedStages($args['playerId']),
+            'round' => $this->repo->getRound($args['playerId']),
         ]);
     }
 
@@ -61,7 +62,8 @@ final class ProgressController
             return $this->error($response, 'Invalid playerId', 400);
         }
         $this->repo->reset($args['playerId']);
-        return $this->json($response, ['completedStages' => [], 'doneQuestIds' => []]);
+        $round = $this->repo->bumpRound($args['playerId']);
+        return $this->json($response, ['completedStages' => [], 'doneQuestIds' => [], 'round' => $round]);
     }
 
     public function getLevels(Request $request, Response $response, array $args): Response

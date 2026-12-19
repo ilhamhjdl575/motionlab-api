@@ -232,6 +232,31 @@ final class ProgressRepository
         ]);
     }
 
+    /** รอบของการสุ่มข้อ/ตัวเลขของผู้เล่น (0 ถ้ายังไม่เคยรีเซ็ต) */
+    public function getRound(string $playerId): int
+    {
+        $res = $this->db->getItem([
+            'TableName' => $this->table,
+            'Key' => $this->marshaler->marshalItem(['playerId' => $playerId, 'sk' => 'PROFILE']),
+        ]);
+        return isset($res['Item']['round']) ? (int) $this->marshaler->unmarshalValue($res['Item']['round']) : 0;
+    }
+
+    /** เพิ่มรอบแบบอะตอมิก (ADD) แล้วคืนค่ารอบใหม่ */
+    public function bumpRound(string $playerId): int
+    {
+        $this->touchPlayer($playerId);
+        $res = $this->db->updateItem([
+            'TableName' => $this->table,
+            'Key' => $this->marshaler->marshalItem(['playerId' => $playerId, 'sk' => 'PROFILE']),
+            'UpdateExpression' => 'ADD #round :one',
+            'ExpressionAttributeNames' => ['#round' => 'round'],
+            'ExpressionAttributeValues' => $this->marshaler->marshalItem([':one' => 1]),
+            'ReturnValues' => 'UPDATED_NEW',
+        ]);
+        return (int) $this->marshaler->unmarshalValue($res['Attributes']['round']);
+    }
+
     /** Deletes topics + levels + quests (quiz attempts are kept as history). */
     public function reset(string $playerId): void
     {
