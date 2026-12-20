@@ -4,3 +4,4 @@
 vendor/
 run-api.ps1
 *.csv
+env.yaml
