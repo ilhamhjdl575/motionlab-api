@@ -16,6 +16,7 @@ final class ProgressController
     private const LEVELS_PER_STAGE = 8;
     /** รหัสภารกิจ เช่น nf-balance, fr-static, bu-p20 (ภารกิจเพิ่มบ่อย จึงตรวจรูปแบบแทนรายการตายตัว) */
     private const QUEST_ID_RE = '/^[a-z]{2,4}-[a-z0-9]+(-[a-z0-9]+)*$/';
+    private const DATE_RE = '/^\d{4}-\d{2}-\d{2}$/';
     private const UUID_RE = '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i';
     private const TRANSFER_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
     private const TRANSFER_CODE_RE = '/^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{8}$/';
@@ -102,6 +103,48 @@ final class ProgressController
         }
         $this->repo->completeQuest($args['playerId'], $args['questId']);
         return $this->json($response, ['doneQuestIds' => $this->repo->getDoneQuestIds($args['playerId'])]);
+    }
+
+    public function getRewards(Request $request, Response $response, array $args): Response
+    {
+        if (!$this->validPlayer($args['playerId'])) {
+            return $this->error($response, 'Invalid playerId', 400);
+        }
+        return $this->json($response, $this->rewards($args['playerId']));
+    }
+
+    public function putStars(Request $request, Response $response, array $args): Response
+    {
+        $stage = (int) $args['stageId'];
+        $level = (int) $args['levelIndex'];
+        $body = (array) ($request->getParsedBody() ?? $this->decode($request));
+        $stars = (int) ($body['stars'] ?? 0);
+        if (!$this->validPlayer($args['playerId']) || !in_array($stage, self::STAGES, true)
+            || $level < 0 || $level >= self::LEVELS_PER_STAGE || $stars < 1 || $stars > 3) {
+            return $this->error($response, 'Invalid playerId, stageId, levelIndex or stars', 400);
+        }
+        $this->repo->setStars($args['playerId'], $stage, $level, $stars);
+        return $this->json($response, $this->rewards($args['playerId']));
+    }
+
+    public function putStreak(Request $request, Response $response, array $args): Response
+    {
+        $body = (array) ($request->getParsedBody() ?? $this->decode($request));
+        $last = (string) ($body['last'] ?? '');
+        $count = (int) ($body['count'] ?? 0);
+        if (!$this->validPlayer($args['playerId']) || preg_match(self::DATE_RE, $last) !== 1
+            || $count < 1 || $count > 3650) {
+            return $this->error($response, 'Invalid playerId, last or count', 400);
+        }
+        $this->repo->setStreak($args['playerId'], $last, $count);
+        return $this->json($response, $this->rewards($args['playerId']));
+    }
+
+    /** @return array{stars:array<string,int>, streak:array{last:string,count:int}|null} */
+    private function rewards(string $playerId): array
+    {
+        // (object) เพื่อให้ stars ว่างถูกส่งเป็น {} ไม่ใช่ []
+        return ['stars' => (object) $this->repo->getStars($playerId), 'streak' => $this->repo->getStreak($playerId)];
     }
 
     public function addQuizAttempt(Request $request, Response $response, array $args): Response
@@ -231,6 +274,9 @@ final class ProgressController
         $result['completedStages'] = $result['isNew'] ? [] : $this->repo->getCompletedStages($pid);
         $result['completedLevels'] = $result['isNew'] ? [] : $this->repo->getCompletedLevels($pid);
         $result['doneQuestIds'] = $result['isNew'] ? [] : $this->repo->getDoneQuestIds($pid);
+        $rewards = $result['isNew'] ? ['stars' => (object) [], 'streak' => null] : $this->rewards($pid);
+        $result['stars'] = $rewards['stars'];
+        $result['streak'] = $rewards['streak'];
         return $this->json($response, $result);
     }
 

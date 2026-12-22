@@ -8,7 +8,7 @@ use Aws\DynamoDb\Marshaler;
 
 /**
  * Single-table design: PK = playerId,
- * SK = "PROFILE" | "TOPIC#n" | "LEVEL#n-i" | "QUEST#id" | "QUIZ#stage#ts"
+ * SK = "PROFILE" | "TOPIC#n" | "LEVEL#n-i" | "QUEST#id" | "STARS#n-i" | "STREAK" | "QUIZ#stage#ts"
  *
  * "TOPIC#" ใช้เลขหัวข้อตามหลักสูตร (1-6) ส่วน "STAGE#" เป็นของรุ่นเก่าที่เลขหัวข้อไม่ตรงกัน
  * จึงไม่อ่านอีก (ลบทิ้งเมื่อรีเซ็ตเท่านั้น)
@@ -180,6 +180,84 @@ final class ProgressRepository
         ], onlyIfMissing: true);
     }
 
+    /**
+     * ดาว 1-3 ต่อด่านย่อย เก็บเฉพาะค่าที่ดีที่สุด (ไม่ลดลง)
+     *
+     * @return array<string,int> เช่น ["1-0" => 3]
+     */
+    public function getStars(string $playerId): array
+    {
+        $out = [];
+        foreach ($this->queryPrefix($playerId, 'STARS#') as $i) {
+            $out[(string) $i['levelKey']] = (int) $i['stars'];
+        }
+        return $out;
+    }
+
+    public function setStars(string $playerId, int $stageId, int $levelIndex, int $stars): void
+    {
+        $this->touchPlayer($playerId);
+        $key = "{$stageId}-{$levelIndex}";
+        try {
+            $this->db->updateItem([
+                'TableName' => $this->table,
+                'Key' => $this->marshaler->marshalItem(['playerId' => $playerId, 'sk' => "STARS#{$key}"]),
+                'UpdateExpression' => 'SET stars = :s, levelKey = :k, stageId = :st, levelIndex = :li, updatedAt = :t',
+                'ConditionExpression' => 'attribute_not_exists(stars) OR stars < :s',
+                'ExpressionAttributeValues' => $this->marshaler->marshalItem([
+                    ':s' => $stars,
+                    ':k' => $key,
+                    ':st' => $stageId,
+                    ':li' => $levelIndex,
+                    ':t' => gmdate('c'),
+                ]),
+            ]);
+        } catch (\Aws\DynamoDb\Exception\DynamoDbException $e) {
+            // มีดาวเท่ากันหรือมากกว่าอยู่แล้ว = ไม่ต้องเขียนทับ
+            if ($e->getAwsErrorCode() !== 'ConditionalCheckFailedException') {
+                throw $e;
+            }
+        }
+    }
+
+    /** @return array{last:string,count:int}|null */
+    public function getStreak(string $playerId): ?array
+    {
+        $res = $this->db->getItem([
+            'TableName' => $this->table,
+            'Key' => $this->marshaler->marshalItem(['playerId' => $playerId, 'sk' => 'STREAK']),
+        ]);
+        if (!isset($res['Item'])) {
+            return null;
+        }
+        $item = $this->marshaler->unmarshalItem($res['Item']);
+        return ['last' => (string) $item['last'], 'count' => (int) $item['count']];
+    }
+
+    /** streak = เล่นต่อเนื่องกี่วัน เขียนทับเฉพาะเมื่อวันที่ใหม่กว่าหรือเท่ากับของเดิม (YYYY-MM-DD เทียบสตริงได้) */
+    public function setStreak(string $playerId, string $last, int $count): void
+    {
+        $this->touchPlayer($playerId);
+        try {
+            $this->db->updateItem([
+                'TableName' => $this->table,
+                'Key' => $this->marshaler->marshalItem(['playerId' => $playerId, 'sk' => 'STREAK']),
+                'UpdateExpression' => 'SET #last = :l, #count = :c, updatedAt = :t',
+                'ConditionExpression' => 'attribute_not_exists(#last) OR #last <= :l',
+                'ExpressionAttributeNames' => ['#last' => 'last', '#count' => 'count'],
+                'ExpressionAttributeValues' => $this->marshaler->marshalItem([
+                    ':l' => $last,
+                    ':c' => $count,
+                    ':t' => gmdate('c'),
+                ]),
+            ]);
+        } catch (\Aws\DynamoDb\Exception\DynamoDbException $e) {
+            if ($e->getAwsErrorCode() !== 'ConditionalCheckFailedException') {
+                throw $e;
+            }
+        }
+    }
+
     /** @return string[] */
     public function getDoneQuestIds(string $playerId): array
     {
@@ -257,14 +335,15 @@ final class ProgressRepository
         return (int) $this->marshaler->unmarshalValue($res['Attributes']['round']);
     }
 
-    /** Deletes topics + levels + quests (quiz attempts are kept as history). */
+    /** Deletes topics + levels + quests + stars (quiz attempts and streak are kept). */
     public function reset(string $playerId): void
     {
         $items = array_merge(
             $this->queryPrefix($playerId, 'STAGE#'),
             $this->queryPrefix($playerId, 'TOPIC#'),
             $this->queryPrefix($playerId, 'LEVEL#'),
-            $this->queryPrefix($playerId, 'QUEST#')
+            $this->queryPrefix($playerId, 'QUEST#'),
+            $this->queryPrefix($playerId, 'STARS#')
         );
         foreach (array_chunk($items, 25) as $chunk) {
             $this->db->batchWriteItem([
