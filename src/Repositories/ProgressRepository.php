@@ -8,7 +8,7 @@ use Aws\DynamoDb\Marshaler;
 
 /**
  * Single-table design: PK = playerId,
- * SK = "PROFILE" | "TOPIC#n" | "LEVEL#n-i" | "QUEST#id" | "STARS#n-i" | "STREAK" | "QUIZ#stage#ts"
+ * SK = "PROFILE" | "TOPIC#n" | "LEVEL#n-i" | "QUEST#id" | "STARS#n-i" | "BOSS#id" | "STREAK" | "QUIZ#stage#ts"
  *
  * "TOPIC#" ใช้เลขหัวข้อตามหลักสูตร (1-6) ส่วน "STAGE#" เป็นของรุ่นเก่าที่เลขหัวข้อไม่ตรงกัน
  * จึงไม่อ่านอีก (ลบทิ้งเมื่อรีเซ็ตเท่านั้น)
@@ -220,6 +220,28 @@ final class ProgressRepository
         }
     }
 
+    /** @return string[] รหัสบอสที่ปราบแล้ว: "1".."6" และ "final" */
+    public function getBosses(string $playerId): array
+    {
+        $ids = array_map(
+            static fn(array $i): string => (string) $i['bossId'],
+            $this->queryPrefix($playerId, 'BOSS#')
+        );
+        sort($ids);
+        return $ids;
+    }
+
+    public function markBossDefeated(string $playerId, string $bossId): void
+    {
+        $this->touchPlayer($playerId);
+        $this->put([
+            'playerId' => $playerId,
+            'sk' => "BOSS#{$bossId}",
+            'bossId' => $bossId,
+            'defeatedAt' => gmdate('c'),
+        ], onlyIfMissing: true);
+    }
+
     /** @return array{last:string,count:int}|null */
     public function getStreak(string $playerId): ?array
     {
@@ -335,7 +357,7 @@ final class ProgressRepository
         return (int) $this->marshaler->unmarshalValue($res['Attributes']['round']);
     }
 
-    /** Deletes topics + levels + quests + stars (quiz attempts and streak are kept). */
+    /** Deletes topics + levels + quests + stars + bosses (quiz attempts and streak are kept). */
     public function reset(string $playerId): void
     {
         $items = array_merge(
@@ -343,7 +365,8 @@ final class ProgressRepository
             $this->queryPrefix($playerId, 'TOPIC#'),
             $this->queryPrefix($playerId, 'LEVEL#'),
             $this->queryPrefix($playerId, 'QUEST#'),
-            $this->queryPrefix($playerId, 'STARS#')
+            $this->queryPrefix($playerId, 'STARS#'),
+            $this->queryPrefix($playerId, 'BOSS#')
         );
         foreach (array_chunk($items, 25) as $chunk) {
             $this->db->batchWriteItem([

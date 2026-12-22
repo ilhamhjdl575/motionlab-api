@@ -16,6 +16,7 @@ final class ProgressController
     private const LEVELS_PER_STAGE = 8;
     /** รหัสภารกิจ เช่น nf-balance, fr-static, bu-p20 (ภารกิจเพิ่มบ่อย จึงตรวจรูปแบบแทนรายการตายตัว) */
     private const QUEST_ID_RE = '/^[a-z]{2,4}-[a-z0-9]+(-[a-z0-9]+)*$/';
+    private const BOSS_ID_RE = '/^([1-6]|final)$/';
     private const DATE_RE = '/^\d{4}-\d{2}-\d{2}$/';
     private const UUID_RE = '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i';
     private const TRANSFER_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
@@ -127,6 +128,16 @@ final class ProgressController
         return $this->json($response, $this->rewards($args['playerId']));
     }
 
+    public function putBoss(Request $request, Response $response, array $args): Response
+    {
+        $bossId = (string) $args['bossId'];
+        if (!$this->validPlayer($args['playerId']) || preg_match(self::BOSS_ID_RE, $bossId) !== 1) {
+            return $this->error($response, 'Invalid playerId or bossId', 400);
+        }
+        $this->repo->markBossDefeated($args['playerId'], $bossId);
+        return $this->json($response, $this->rewards($args['playerId']));
+    }
+
     public function putStreak(Request $request, Response $response, array $args): Response
     {
         $body = (array) ($request->getParsedBody() ?? $this->decode($request));
@@ -140,11 +151,15 @@ final class ProgressController
         return $this->json($response, $this->rewards($args['playerId']));
     }
 
-    /** @return array{stars:array<string,int>, streak:array{last:string,count:int}|null} */
+    /** @return array{stars:array<string,int>, bosses:string[], streak:array{last:string,count:int}|null} */
     private function rewards(string $playerId): array
     {
         // (object) เพื่อให้ stars ว่างถูกส่งเป็น {} ไม่ใช่ []
-        return ['stars' => (object) $this->repo->getStars($playerId), 'streak' => $this->repo->getStreak($playerId)];
+        return [
+            'stars' => (object) $this->repo->getStars($playerId),
+            'bosses' => $this->repo->getBosses($playerId),
+            'streak' => $this->repo->getStreak($playerId),
+        ];
     }
 
     public function addQuizAttempt(Request $request, Response $response, array $args): Response
@@ -274,8 +289,9 @@ final class ProgressController
         $result['completedStages'] = $result['isNew'] ? [] : $this->repo->getCompletedStages($pid);
         $result['completedLevels'] = $result['isNew'] ? [] : $this->repo->getCompletedLevels($pid);
         $result['doneQuestIds'] = $result['isNew'] ? [] : $this->repo->getDoneQuestIds($pid);
-        $rewards = $result['isNew'] ? ['stars' => (object) [], 'streak' => null] : $this->rewards($pid);
+        $rewards = $result['isNew'] ? ['stars' => (object) [], 'bosses' => [], 'streak' => null] : $this->rewards($pid);
         $result['stars'] = $rewards['stars'];
+        $result['bosses'] = $rewards['bosses'];
         $result['streak'] = $rewards['streak'];
         return $this->json($response, $result);
     }

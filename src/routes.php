@@ -42,6 +42,7 @@ return function (App $app, DynamoDbClient $dynamoDb): void {
     $app->put('/api/players/{playerId}/levels/{stageId}/{levelIndex}', [$progress, 'completeLevel']);
     $app->get('/api/players/{playerId}/rewards', [$progress, 'getRewards']);
     $app->put('/api/players/{playerId}/stars/{stageId}/{levelIndex}', [$progress, 'putStars']);
+    $app->put('/api/players/{playerId}/bosses/{bossId}', [$progress, 'putBoss']);
     $app->put('/api/players/{playerId}/streak', [$progress, 'putStreak']);
     $app->delete('/api/players/{playerId}/progress', [$progress, 'resetProgress']);
     $app->get('/api/players/{playerId}/quests', [$progress, 'getQuests']);
